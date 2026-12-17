@@ -1,0 +1,984 @@
+{
+  "guide": [
+    [
+      "Be able to both read and write JSON representations of objects, including those that use embedded children and those that use references to children.",
+      "A document is an object of key/value pairs; arrays use square brackets and strings/keys use double quotes. Embedded children are complete nested objects, while references hold IDs of documents stored in another collection.",
+      "{\"_id\":1,\"pizzas\":[{\"_id\":10,\"size\":\"small\"}]}\n{\"_id\":1,\"pizzaIds\":[10]}\n// Separate pizzas collection: {\"_id\":10,\"size\":\"small\"}"
+    ],
+    [
+      "Know how to design documents with one-to-many, one-to-few, one-to-squillions designs.",
+      "Few: embed bounded children; many: parent stores child IDs if the list remains bounded; squillions: child holds parent ID, parent stores no growing list. Choose from expected growth, access patterns, independent updates and MongoDB’s 16 MiB document limit."
+    ],
+    [
+      "You still need to be comfortable with reading UML; with identifying cardinalities of associations, both in English and in diagrams; with many-to-many associations with and without history. And then propose or analyze document designs equivalent to the UML, but taking advantage of MongoDB features.",
+      "Read the multiplicity at an endpoint as how many of that endpoint correspond to one object at the opposite end. 0..* allows zero or more; 1..* requires at least one; 1 means exactly one; 0..1 is optional. For M:N without relationship attributes, bounded ID arrays work. For history, store each occurrence and dates/attributes in an association object, often a separate junction collection; bounded association records can be embedded on the side that reads them together."
+    ],
+    [
+      "What is the general idea behind “denormalization”? What trade-offs should be considered when deciding to denormalize fields? My justifications for the Project 3 schemas (on Canvas) are a good place to study.",
+      "Copy selected fields into related documents to avoid frequent joins. Trade storage, write amplification and consistency work for faster reads. Prefer small, frequently read, rarely changed values. Decide how canonical values and copies synchronize, or whether a copy is intentionally historical. Project 3 justifications were not supplied."
+    ],
+    [
+      "What are the MongoDB aggregate() pipeline functions that are equivalent to these parts of a SQL query?",
+      "The collection selects FROM; then each stage receives documents from the preceding stage.",
+      null,
+      [
+        [
+          "SELECT",
+          "$project retains/computes fields; $group can also compute aggregates. $set adds fields without discarding the others."
+        ],
+        [
+          "INNER JOIN",
+          "$lookup joins into an array but alone has left-outer semantics. For inner-join rows follow it with default $unwind on that array (or reject empty arrays if retaining the array shape)."
+        ],
+        [
+          "WHERE",
+          "$match before grouping filters input documents."
+        ],
+        [
+          "GROUP BY",
+          "$group with _id set to the grouping expression."
+        ],
+        [
+          "HAVING",
+          "$match after $group filters groups using the computed aggregate fields."
+        ],
+        [
+          "ORDER BY",
+          "$sort, 1 ascending and -1 descending. Include a tie-breaker for deterministic top-N."
+        ],
+        [
+          "LIMIT",
+          "$limit, normally after $sort for top-N."
+        ]
+      ]
+    ],
+    [
+      "Which SQL clauses and MongoDB functions are equivalent to these abstract operations on data?",
+      "Focus on the operation rather than memorizing its name.",
+      null,
+      [
+        [
+          "filtering data to only include certain objects",
+          "WHERE or HAVING → $match, at the appropriate point."
+        ],
+        [
+          "transforming data to only retain certain fields, and/or compute new fields",
+          "SELECT → $project; $set retains other fields."
+        ],
+        [
+          "joining objects that are related",
+          "JOIN → $lookup; default $unwind for inner-join row shape."
+        ],
+        [
+          "grouping objects that are similar",
+          "GROUP BY → $group."
+        ],
+        [
+          "sorting results",
+          "ORDER BY → $sort."
+        ],
+        [
+          "limiting the number of results",
+          "LIMIT / FETCH FIRST → $limit."
+        ]
+      ]
+    ],
+    [
+      "Read and analyze MongoDB queries that do any or all of these:",
+      "For every stage, track what a document represents, which fields exist and how many documents can survive.",
+      null,
+      [
+        [
+          "match fields of a document using equality or inequality (gt, lt, gte, lte).",
+          "{$match:{stock:{$gte:5,$lt:10}}}; equality uses {field:value}; $ne is not equal."
+        ],
+        [
+          "project documents to only retain certain fields",
+          "{$project:{name:1,_id:0}}; _id is retained by default."
+        ],
+        [
+          "project documents to compute new fields:",
+          "Use expression objects; '$field' reads a value, bare text is literal.",
+          null,
+          [
+            [
+              "using simple arithmetic ($add, $subtract, $multiply, $divide, $mod)",
+              "{$project:{total:{$multiply:[{$add:['$price',2]},'$qty']}}}; subtract/divide/mod preserve operand order."
+            ],
+            [
+              "using the $size of an array",
+              "{$project:{n:{$size:'$items'}}}; requires an array. Query-form $size takes an exact number; use $expr for inequalities."
+            ],
+            [
+              "using the $cond conditional function.",
+              "{$project:{status:{$cond:{if:{$gte:['$stock',5]},then:'OK',else:'Low'}}}}"
+            ]
+          ]
+        ],
+        [
+          "join documents to another collection",
+          "{$lookup:{from:'products',localField:'productId',foreignField:'_id',as:'product'}}; always produces an array."
+        ],
+        [
+          "group documents and then compute a simple aggregate function ($sum, $count, $min, $max)",
+          "{$group:{_id:'$category',total:{$sum:'$price'},n:{$count:{}},lo:{$min:'$price'},hi:{$max:'$price'}}}; $sum:1 also counts documents."
+        ],
+        [
+          "unwind children from a parent document",
+          "{$unwind:'$items'} yields one document per array element, retaining parent fields. Empty arrays disappear by default."
+        ],
+        [
+          "sort documents",
+          "{$sort:{total:-1,_id:1}}."
+        ],
+        [
+          "limit the number of results",
+          "{$limit:3} retains at most three current documents."
+        ]
+      ]
+    ],
+    [
+      "When analyzing queries, answer questions like:",
+      "Annotate each stage’s grain, cardinality, fields and membership.",
+      null,
+      [
+        [
+          "What does a document represent at a certain stage in the pipeline?",
+          "Before lookup: original object. After lookup: same object plus matched array. After unwind: one parent-child pair. After group: one document per distinct group key. Match only filters."
+        ],
+        [
+          "What is true about the documents in a particular grouping?",
+          "All input documents share the same evaluated _id grouping key; accumulators summarize that group, not necessarily the entire collection."
+        ],
+        [
+          "Which documents survive a particular match?",
+          "Apply the predicate to each current document; retain exactly those satisfying it. Array-field match keeps the entire parent, not just matching children."
+        ],
+        [
+          "See Homework 9",
+          "Homework 9 was not supplied. Use the original stage-tracing practice questions here for the same stated skills."
+        ]
+      ]
+    ],
+    [
+      "How do you recognize when a problem requires grouping data?",
+      "If one desired output summarizes several current documents (total per country, count per job title), use $group. If each parent already contains all values for its own summary, use array expressions such as $sum or $size in $project; no cross-document grouping needed."
+    ],
+    [
+      "Given a problem description, choose which fields of collection A should be denormalized into a related collection B to maximize the performance of queries involving those collections.",
+      "List frequent queries on B, mark A fields needed for display/filter/sort, choose small stable fields, retain the authoritative ID, avoid volatile/large values, plan refresh consistency and index frequent search fields. For example, copy film title into showing, not the entire film record."
+    ]
+  ],
+  "lessons": [
+    {
+      "id": "json",
+      "title": "JSON and document structure",
+      "pages": "17–22, 25–26",
+      "concept": "A collection contains documents with a unique _id. Think about shape before choosing a query: embedded objects are read together, references point to another collection and require a second read or lookup. Strict JSON uses quoted keys, double-quoted strings, no trailing commas or comments. MongoDB stores BSON; Extended JSON represents additional types.",
+      "example": "{\"_id\":101,\"name\":\"Ari\",\"payments\":[{\"amount\":40},{\"amount\":80}],\"orderIds\":[11,12]}",
+      "steps": [
+        "One document represents a customer, not a payment.",
+        "payments contains actual nested objects; orderIds contains references, not complete order documents.",
+        "payments.amount is a dotted path; $payments.amount is an expression reading the nested values.",
+        "A customer can have an empty payments array; choose deliberate required fields and validation."
+      ],
+      "trap": "An array of objects is not an array of IDs. A reference is not automatically enforced as a SQL foreign key."
+    },
+    {
+      "id": "cardinality",
+      "title": "UML and one-to-many design",
+      "pages": "24–30",
+      "concept": "Read multiplicities from the opposite endpoint. The diagram Customer 1 ───── 0..* Order means one customer per order, zero or more orders per customer. UML multiplicity does not say whether the number is tiny or unbounded; use workload and growth to choose MongoDB storage.",
+      "example": "// Few: {\"_id\":1,\"phones\":[{\"number\":\"555-0100\"}]}\n// Many: {\"_id\":1,\"orderIds\":[10,11]}\n// Squillions: {\"_id\":10,\"customerId\":1}",
+      "steps": [
+        "Few: embed if small, bounded and commonly fetched with parent.",
+        "Many: parent references IDs; optionally keep parent ID on child for reverse access.",
+        "Squillions: children reference parent; index parentId and paginate children.",
+        "MongoDB’s 16 MiB limit applies to the entire BSON document, including IDs; no universal numeric cutoff separates few and many."
+      ],
+      "trap": "A 0..* endpoint may represent any of the three designs. Do not embed unbounded history just because UML says one-to-many."
+    },
+    {
+      "id": "history",
+      "title": "Many-to-many and history",
+      "pages": "29–30, 79–84",
+      "concept": "Without association attributes, bounded arrays of IDs can encode many-to-many links. When the relationship itself has data or repeats over time, model each association occurrence (junction document or bounded embedded association record). Do not lose relationship attributes or overwrite old occurrences.",
+      "example": "// enrollments collection\n{\"_id\":1,\"studentId\":7,\"courseId\":9,\"term\":\"Fall 2025\",\"grade\":\"B\"}\n{\"_id\":2,\"studentId\":7,\"courseId\":9,\"term\":\"Fall 2026\",\"grade\":\"A\"}",
+      "steps": [
+        "Student 1 — 0..* Enrollment; Course 1 — 0..* Enrollment.",
+        "Each enrollment belongs to exactly one student and course; many enrollments create M:N.",
+        "A repeated pair needs an occurrence key, e.g. term or separate _id plus an appropriate uniqueness constraint.",
+        "Embed bounded association records on a convenient side, or use a junction for independent/unbounded history."
+      ],
+      "trap": "Two-way arrays require keeping both sides consistent; a unique student/course pair alone cannot preserve retakes."
+    },
+    {
+      "id": "denormal",
+      "title": "Denormalization and workload",
+      "pages": "86–95",
+      "concept": "Normalization removes redundancy; denormalization intentionally copies fields to reduce joins for common reads. Estimate read frequency, bytes copied, change frequency and fan-out. Indexing can complement denormalization but costs storage and writes. Distinguish a historical snapshot from a live duplicate.",
+      "example": "// showings\n{\"_id\":5,\"filmId\":2,\"filmTitle\":\"North Star\",\"roomId\":3,\"roomName\":\"Hall A\",\"startsAt\":\"2026-12-17T19:00:00\"}",
+      "steps": [
+        "Identify the dominant read: showtime listing needs title, room and time.",
+        "Copy small stable title/room fields; retain IDs for authority and details.",
+        "If title changes, update relevant copies or explicitly accept lag; writes to separate documents require coordination.",
+        "Do not copy large descriptions or volatile seat availability unless measured workload justifies it. Index fields frequently searched."
+      ],
+      "trap": "Denormalization does not guarantee faster queries or eliminate scans. Single-document atomicity is different from coordinating multi-document updates; MongoDB also supports transactions where needed."
+    },
+    {
+      "id": "mapping",
+      "title": "SQL to aggregation pipeline",
+      "pages": "32, 39–40, 67, 69, 72",
+      "concept": "SQL uses a fixed logical clause order; MongoDB aggregate takes an ordered array of stage objects. Each stage receives the previous output. A filter before a group corresponds to WHERE; a filter on aggregate results corresponds to HAVING.",
+      "example": "db.orders.aggregate([\n {$match:{status:'paid'}},\n {$group:{_id:'$customerId',total:{$sum:'$amount'}}},\n {$match:{total:{$gte:100}}},\n {$sort:{total:-1,_id:1}}, {$limit:3}\n])",
+      "steps": [
+        "FROM = starting collection; JOIN = $lookup (+ $unwind for inner rows).",
+        "WHERE = $match; GROUP BY = $group; HAVING = later $match.",
+        "SELECT = $project (or accumulator fields in $group); ORDER BY = $sort; LIMIT = $limit.",
+        "Order matters: do not filter a computed field before it exists or limit before sorting for top-N."
+      ],
+      "trap": "$lookup alone is a left outer join, not a SQL inner join. The lecture calls it the JOIN equivalent; default $unwind removes unmatched parents for inner-row semantics."
+    },
+    {
+      "id": "filter",
+      "title": "Match, projection and expressions",
+      "pages": "41–68",
+      "concept": "$match chooses whole documents; $project changes fields but does not filter rows. A field name in an expression uses a $ prefix; a field key in query-form $match does not. Use $expr for computed comparisons or two-field comparisons.",
+      "example": "db.products.aggregate([\n {$match:{stock:{$gte:5,$lt:20}}},\n {$project:{_id:0,name:1,profit:{$subtract:['$msrp','$cost']},\n   status:{$cond:{if:{$gte:['$stock',10]},then:'OK',else:'Low'}}}}\n])",
+      "steps": [
+        "$gt >, $gte ≥, $lt <, $lte ≤, $ne ≠. Multiple field conditions imply AND.",
+        "$project keeps _id unless explicitly excluded. $set retains existing fields.",
+        "Arithmetic: $add, $subtract, $multiply, $divide, $mod take arguments; subtraction/division/modulo are ordered.",
+        "$size counts array elements; $cond selects one branch. Query-form $size requires exact length; $expr supports size inequalities."
+      ],
+      "trap": "'$stock' reads the field, 'stock' is literal in expressions. $match on a dotted array path keeps the entire parent. Use ordinary dotted query predicates for any-element matching, not scalar $expr comparisons to an array."
+    },
+    {
+      "id": "join",
+      "title": "Lookup and unwind",
+      "pages": "69–76",
+      "concept": "$lookup matches localField values with foreignField values and stores matches in as. One input parent yields one output parent even if no matches exist. $unwind then emits one document per element, copying parent fields; the array becomes one object. Default unwind drops empty arrays.",
+      "example": "db.orders.aggregate([\n {$lookup:{from:'customers',localField:'customerId',foreignField:'_id',as:'customer'}},\n {$unwind:'$customer'},\n {$project:{_id:1,'customer.name':1}}\n])",
+      "steps": [
+        "Before lookup each document is an order.",
+        "After lookup still an order, with customer array (even 0 or 1 matches).",
+        "After unwind each document is an order/customer pair; no match means no output.",
+        "To filter individual embedded children: unwind first, match child fields, regroup if a parent summary is required."
+      ],
+      "trap": "A parent match on payments.amount > 10 does not remove smaller payments. Unwind before the child filter, or use a dedicated array filter."
+    },
+    {
+      "id": "group",
+      "title": "Grouping, aggregates and top-N",
+      "pages": "64–76",
+      "concept": "Group when multiple current documents contribute to one output. _id is the group key; other output fields are accumulators. A group result is not an original document, and original fields disappear unless carried through. When all values are embedded in one parent, an array expression can summarize without grouping.",
+      "example": "db.customers.aggregate([\n {$unwind:'$payments'},\n {$match:{'payments.amount':{$gt:10}}},\n {$group:{_id:'$_id',total:{$sum:'$payments.amount'},n:{$count:{}},min:{$min:'$payments.amount'},max:{$max:'$payments.amount'}}},\n {$sort:{total:-1,_id:1}}, {$limit:2}\n])",
+      "steps": [
+        "Identify output grain: one document per customer, country, product line, etc.",
+        "If needed, unwind to child grain, then match individual children.",
+        "$sum counts with 1 or totals with a field; $count:{} counts group members; $min/$max compare values.",
+        "Use _id:null for a single group over all input; filter group results after grouping and sort before limit."
+      ],
+      "trap": "$group does not preserve order. $max gives a value, not the entire document containing it. Grouping after unwind counts child rows, not distinct parents."
+    }
+  ],
+  "questions": [
+    {
+      "id": "j1",
+      "topic": "json",
+      "title": "Read a nested document",
+      "prompt": "Given {\"_id\":1,\"name\":\"Kai\",\"phones\":[{\"type\":\"home\",\"number\":\"111\"},{\"type\":\"work\",\"number\":\"222\"}],\"orderIds\":[8,9]}, what is embedded and what is referenced?",
+      "options": [
+        "Phones are references; orders embedded",
+        "Two embedded phone objects; two order IDs reference separate orders",
+        "Four embedded objects",
+        "Both arrays are references"
+      ],
+      "correct": 1,
+      "hints": [
+        "Inspect the element type: object or number?",
+        "Does the array contain the fields of an order?"
+      ],
+      "why": "Each phone is complete in the parent. The numeric IDs do not contain order details; resolving those requires separate documents.",
+      "code": ""
+    },
+    {
+      "id": "j2",
+      "topic": "json",
+      "title": "Write valid JSON",
+      "prompt": "A library member 7 has an embedded address with city LB and references book IDs 11 and 12. Which strict JSON object matches?",
+      "options": [
+        "{_id:7,address:{city:\"LB\"},books:[11,12]}",
+        "{\"_id\":7,\"address\":\"LB\",\"books\":[{\"id\":11},{\"id\":12}]}",
+        "{\"_id\":7,\"address\":{\"city\":\"LB\"},\"books\":[11,12]}",
+        "{\"_id\":7,\"address\":{\"city\":\"LB\"},\"books\":[11,12,]}"
+      ],
+      "correct": 2,
+      "hints": [
+        "JSON keys must be double quoted.",
+        "An address object has braces; references are numeric values."
+      ],
+      "why": "Only this option uses valid strict JSON, embeds the address and stores numeric IDs rather than objects. Unquoted keys and trailing commas may be accepted in JavaScript, not JSON.",
+      "code": ""
+    },
+    {
+      "id": "j3",
+      "topic": "json",
+      "title": "Write two equivalent designs",
+      "prompt": "Order 42 contains two pizzas, 5 (small) and 6 (large). On paper, write both a parent-embedded document and a parent-references-child design, including the child collection.",
+      "options": [],
+      "correct": null,
+      "hints": [
+        "Keep the same identifiers and size values in both designs.",
+        "The parent reference design needs separate pizza documents with matching _id values."
+      ],
+      "why": "Compare your answer: embedding keeps size in the order; referencing stores IDs in the parent and full pizza documents separately. Both preserve the relationship.",
+      "code": "// Embedded orders\n{\"_id\":42,\"pizzas\":[{\"_id\":5,\"size\":\"small\"},{\"_id\":6,\"size\":\"large\"}]}\n// Referencing orders\n{\"_id\":42,\"pizzaIds\":[5,6]}\n// pizzas\n{\"_id\":5,\"size\":\"small\"}\n{\"_id\":6,\"size\":\"large\"}"
+    },
+    {
+      "id": "c1",
+      "topic": "cardinality",
+      "title": "Read UML multiplicities",
+      "prompt": "Customer 1 ───── 0..* Order. Which English statement is equivalent?",
+      "options": [
+        "Every customer must have one order",
+        "Every order has exactly one customer; customer may have zero or many orders",
+        "An order can belong to many customers",
+        "Customers and orders are both optional on each side"
+      ],
+      "correct": 1,
+      "hints": [
+        "Stand at the Order end and read the Customer end.",
+        "0..* has a minimum of zero."
+      ],
+      "why": "The 1 is at Customer and constrains the number of customers for an order. The 0..* at Order constrains the number of orders for a customer.",
+      "code": ""
+    },
+    {
+      "id": "c2",
+      "topic": "cardinality",
+      "title": "Choose one-to-few",
+      "prompt": "A patient has at most three emergency contacts; profile reads always show them. Contacts are not shared. Which design is best?",
+      "options": [
+        "Embed full contact objects in patient",
+        "Patient stores millions of IDs",
+        "Each contact must be a junction document",
+        "Copy the entire patient into contacts"
+      ],
+      "correct": 0,
+      "hints": [
+        "Is growth bounded?",
+        "Are contacts read together with the patient?"
+      ],
+      "why": "Embedding avoids joins, keeps related data together and is naturally bounded. The contacts do not have an independent shared lifecycle.",
+      "code": ""
+    },
+    {
+      "id": "c3",
+      "topic": "cardinality",
+      "title": "Choose one-to-many",
+      "prompt": "A curated playlist has up to 2,000 shared songs. Titles may change; playlist reads need track IDs and sometimes full tracks. Choose a design.",
+      "options": [
+        "Embed all audio and metadata in each playlist",
+        "Playlist stores a bounded song ID array; songs separate",
+        "Song stores one playlistId only",
+        "Store no relationship"
+      ],
+      "correct": 1,
+      "hints": [
+        "A song is shared and may change.",
+        "The playlist needs the track list and order; IDs are compact."
+      ],
+      "why": "A bounded ID array preserves order and supports reuse; full song documents stay canonical. This is a many-to-many example viewed from the playlist side; reverse membership can be queried/indexed.",
+      "code": ""
+    },
+    {
+      "id": "c4",
+      "topic": "cardinality",
+      "title": "Choose one-to-squillions",
+      "prompt": "A sensor creates millions of readings indefinitely. Readings are retrieved by sensor and time range. What should the sensor store?",
+      "options": [
+        "Every reading object",
+        "An ever-growing array of reading IDs",
+        "No unbounded array; readings store sensorId and timestamp",
+        "A single latest reading ID as the only relationship"
+      ],
+      "correct": 2,
+      "hints": [
+        "Even ID arrays can exceed the document limit.",
+        "Which collection grows independently?"
+      ],
+      "why": "Store sensorId on each reading; index sensorId and timestamp for common range queries. Parent size does not grow with history.",
+      "code": ""
+    },
+    {
+      "id": "c5",
+      "topic": "cardinality",
+      "title": "Design an optional association",
+      "prompt": "Department 0..1 ───── 0..* Employee. An employee may have no department; a department has many independently updated employees. Write one assigned employee, one unassigned employee, and the department as JSON.",
+      "options": [],
+      "correct": null,
+      "hints": [
+        "Use the opposite endpoint to read optionality.",
+        "A null or omitted departmentId can represent no department; choose and document one convention."
+      ],
+      "why": "The optional reference is on Employee here. Independent employee updates make references reasonable; the design can also maintain a bounded employee ID list if the workload warrants it.",
+      "code": "// departments\n{\"_id\":3,\"name\":\"Engineering\"}\n// employees\n{\"_id\":20,\"name\":\"Ari\",\"departmentId\":3}\n{\"_id\":21,\"name\":\"Bo\",\"departmentId\":null}"
+    },
+    {
+      "id": "h1",
+      "topic": "history",
+      "title": "Many-to-many without history",
+      "prompt": "Films have several genres and genres have many films. No attributes are stored on the relationship. Which bounded representation preserves the association?",
+      "options": [
+        "Film has a single genreId",
+        "Film has genreIds and genres may have filmIds if reverse reads justify synchronization",
+        "Genre name is used as the only unique ID for films",
+        "One genre object is shared by all film documents without references"
+      ],
+      "correct": 1,
+      "hints": [
+        "Can each film link to more than one genre?",
+        "Do you need a separate occurrence of a relationship?"
+      ],
+      "why": "ID arrays encode many links. If both directions are stored, updates must keep them consistent. Very large reverse arrays should be avoided.",
+      "code": ""
+    },
+    {
+      "id": "h2",
+      "topic": "history",
+      "title": "Preserve retake history",
+      "prompt": "Student 8 took Course 20 in Fall 2025 and Fall 2026 with different grades. Which key/design preserves both?",
+      "options": [
+        "A unique studentId/courseId pair only",
+        "Student courseIds array with one courseId",
+        "Enrollment documents with studentId, courseId, term and grade; unique occurrence ID",
+        "Course embeds student names only"
+      ],
+      "correct": 2,
+      "hints": [
+        "What makes the two association occurrences distinct?",
+        "Grade belongs to the enrollment, not only student or course."
+      ],
+      "why": "A junction document captures relationship attributes and repeated occurrences. The unique pair alone would collapse retakes; add an occurrence identifier or term where appropriate.",
+      "code": ""
+    },
+    {
+      "id": "h3",
+      "topic": "history",
+      "title": "Design ticket history",
+      "prompt": "Showing 1 ─ 0..* Ticket and Seat 1 ─ 0..* Ticket. A showing has bounded seats, a seat has unbounded historical tickets. Write sample documents and explain where ticket IDs go.",
+      "options": [],
+      "correct": null,
+      "hints": [
+        "Ticket is the association class; include both parent IDs and price.",
+        "Only the bounded showing side needs a list of ticket IDs if useful."
+      ],
+      "why": "One ticket is one sale/association occurrence. Store separate tickets; showing can keep a bounded ticket list, seat should not retain all history. Enforce a unique showing/seat pair if at most one valid ticket per pair.",
+      "code": "{\"_id\":101,\"showingId\":8,\"seatId\":3,\"price\":25}\n{\"_id\":8,\"filmId\":9,\"ticketIds\":[101]}\n{\"_id\":3,\"row\":\"B\",\"number\":4}"
+    },
+    {
+      "id": "d1",
+      "topic": "denormal",
+      "title": "Select fields for read performance",
+      "prompt": "A showing listing reads film.title, film.posterUrl, room.name and start time 100,000 times/day. Film.synopsis is 30 KB and rarely displayed; live availableSeats changes every second. What should be copied?",
+      "options": [
+        "All film and room fields plus live seat count",
+        "Only film.title, posterUrl and room.name, with canonical IDs retained",
+        "Nothing; duplication is always forbidden",
+        "Only synopsis because it is large"
+      ],
+      "correct": 1,
+      "hints": [
+        "Which fields are used in the dominant read?",
+        "Which fields change frequently or are costly to copy?"
+      ],
+      "why": "Small display fields remove common joins; copying synopsis wastes storage and live seat count creates frequent synchronization. Keep startsAt on the showing as its own field.",
+      "code": ""
+    },
+    {
+      "id": "d2",
+      "topic": "denormal",
+      "title": "Historical snapshot or stale copy?",
+      "prompt": "An order stores priceEach from a product at purchase time. The product price later changes. Should old orders be updated?",
+      "options": [
+        "Yes, all redundancy must be synchronized",
+        "No, priceEach is the historical transaction price",
+        "Delete old order details",
+        "Store only the latest product price"
+      ],
+      "correct": 1,
+      "hints": [
+        "Is the business meaning current price or past sale price?",
+        "Does changing the copy rewrite history?"
+      ],
+      "why": "The historical price is an association attribute/snapshot, not an accidentally stale current price. Keep the product ID for identity.",
+      "code": ""
+    },
+    {
+      "id": "d3",
+      "topic": "denormal",
+      "title": "Estimate write amplification",
+      "prompt": "A product name is copied into 500,000 order lines. The product name is edited daily, and order listings rarely show it. Is denormalizing it obviously beneficial?",
+      "options": [
+        "Yes, no join means always faster",
+        "No, frequent fan-out writes and rare reads may outweigh join savings",
+        "Yes, because duplicated data never costs storage",
+        "No, because MongoDB forbids redundancy"
+      ],
+      "correct": 1,
+      "hints": [
+        "Compare read savings with update frequency × number of copies.",
+        "Consider whether the stored name is historical or current."
+      ],
+      "why": "If live names are required, each rename can affect many copies. For rare reads, references with indexed lookups may be better. A historical snapshot has different update semantics.",
+      "code": ""
+    },
+    {
+      "id": "d4",
+      "topic": "denormal",
+      "title": "Justify a schema",
+      "prompt": "An appointment dashboard shows clinic name and doctor display name every time. Clinic address changes once/year, doctor availability changes every minute, medical notes are large and private. Propose fields to copy, what to retain and a consistency plan.",
+      "options": [],
+      "correct": null,
+      "hints": [
+        "Start with fields the dashboard actually renders.",
+        "Explain both the read benefit and the cost when a canonical value changes."
+      ],
+      "why": "Copy clinic name and doctor display name, retain clinicId and doctorId; copy address only if a frequent read requires it. Do not copy volatile availability or large private notes. Synchronize live names via controlled updates and monitor lag; index frequent filter fields. Other choices can be justified by different workload assumptions.",
+      "code": ""
+    },
+    {
+      "id": "m1",
+      "topic": "mapping",
+      "title": "Map all seven SQL clauses",
+      "prompt": "Which is the correct sequence for SELECT country, SUM(amount) AS total FROM orders WHERE paid=true GROUP BY country HAVING SUM(amount)>=100 ORDER BY total DESC LIMIT 2?",
+      "options": [
+        "$project → $match → $sort → $group → $limit",
+        "$match → $group → $match → $sort → $limit → $project",
+        "$group → $limit → $match → $lookup",
+        "$lookup → $unwind → $limit"
+      ],
+      "correct": 1,
+      "hints": [
+        "WHERE acts on orders; HAVING acts on country totals.",
+        "The total does not exist before grouping; sort before limiting."
+      ],
+      "why": "First filter paid orders, group by country, filter totals, sort, limit and rename the group key in projection.",
+      "code": "db.orders.aggregate([{$match:{paid:true}},{$group:{_id:'$country',total:{$sum:'$amount'}}},{$match:{total:{$gte:100}}},{$sort:{total:-1,_id:1}},{$limit:2},{$project:{_id:0,country:'$_id',total:1}}])"
+    },
+    {
+      "id": "m2",
+      "topic": "mapping",
+      "title": "Join semantics",
+      "prompt": "SQL INNER JOIN orders to customers excludes orders without a matching customer. Which pipeline matches that row shape?",
+      "options": [
+        "$lookup alone",
+        "$lookup then default $unwind on the joined array",
+        "$group then $limit",
+        "$project only"
+      ],
+      "correct": 1,
+      "hints": [
+        "Lookup creates a result array even when it is empty.",
+        "Default unwind removes empty arrays."
+      ],
+      "why": "Lookup is a left outer join. Unwind turns each match into one document and drops unmatched orders.",
+      "code": ""
+    },
+    {
+      "id": "m3",
+      "topic": "mapping",
+      "title": "Identify abstract operations",
+      "prompt": "For each task name both SQL and MongoDB operations: (a) keep USA customers, (b) calculate subtotal, (c) attach orders, (d) one total per country, (e) sort descending, (f) top 5.",
+      "options": [],
+      "correct": null,
+      "hints": [
+        "Ask whether the task filters, transforms, joins, groups, orders or truncates.",
+        "For joins think about output shape; for top-N order first."
+      ],
+      "why": "a WHERE / $match; b SELECT / $project; c JOIN / $lookup (plus unwind for inner rows); d GROUP BY / $group; e ORDER BY DESC / $sort:-1; f LIMIT or FETCH FIRST / $limit:5.",
+      "code": ""
+    },
+    {
+      "id": "f1",
+      "topic": "filter",
+      "title": "Boundary comparisons",
+      "prompt": "Products A=4, B=5, C=9, D=10 stock. Which survive {$match:{stock:{$gte:5,$lt:10}}}?",
+      "options": [
+        "A,B,C",
+        "B,C",
+        "B,C,D",
+        "A,D"
+      ],
+      "correct": 1,
+      "hints": [
+        "gte includes equality.",
+        "lt excludes equality."
+      ],
+      "why": "The interval is [5,10), so 5 and 9 survive. $gt would exclude 5; $lte would include 10.",
+      "code": ""
+    },
+    {
+      "id": "f2",
+      "topic": "filter",
+      "title": "Equality and inequality",
+      "prompt": "A={country:'USA',credit:50}, B={country:'USA',credit:100}, C={country:'CA',credit:100}. Which survive {$match:{country:{$ne:'USA'},credit:{$lte:100}}}?",
+      "options": [
+        "A only",
+        "B only",
+        "C only",
+        "B and C"
+      ],
+      "correct": 2,
+      "hints": [
+        "Both conditions must be true.",
+        "lte includes 100."
+      ],
+      "why": "C is not USA and credit is at most 100. B meets the numeric condition but fails the country filter.",
+      "code": ""
+    },
+    {
+      "id": "f3",
+      "topic": "filter",
+      "title": "Projection shape",
+      "prompt": "Input {_id:2,name:'Pen',cost:3,msrp:8}. Output of {$project:{name:1,margin:{$subtract:['$msrp','$cost']}}}?",
+      "options": [
+        "{name:'Pen',margin:5}",
+        "{_id:2,name:'Pen',margin:5}",
+        "{_id:2,name:'Pen',cost:3,msrp:8,margin:5}",
+        "{margin:-5}"
+      ],
+      "correct": 1,
+      "hints": [
+        "_id is special.",
+        "Projection inclusion does not retain unspecified fields."
+      ],
+      "why": "The result retains _id by default, name explicitly, and margin = 8 − 3. cost/msrp are inputs to the expression but do not survive the stage.",
+      "code": ""
+    },
+    {
+      "id": "f4",
+      "topic": "filter",
+      "title": "All five arithmetic operators",
+      "prompt": "Given price=12, qty=5, discount=4, pack=3. Compute {$project:{gross:{$multiply:['$price','$qty']},net:{$subtract:[{$multiply:['$price','$qty']},'$discount']},withFee:{$add:['$price',2]},unit:{$divide:['$price','$pack']},left:{$mod:['$qty','$pack']}}}. Which tuple (gross,net,withFee,unit,left)?",
+      "options": [
+        "60,56,14,4,2",
+        "60,64,14,4,0",
+        "17,13,14,0.25,2",
+        "60,56,10,4,3"
+      ],
+      "correct": 0,
+      "hints": [
+        "Evaluate nested multiplication before subtraction.",
+        "Modulo is the remainder: 5 divided by 3 leaves what?"
+      ],
+      "why": "60 gross, 56 net, 14 with fee, 4 unit, 2 leftover. Operands in subtract/divide/mod are not interchangeable.",
+      "code": ""
+    },
+    {
+      "id": "f5",
+      "topic": "filter",
+      "title": "Array size inequality",
+      "prompt": "Customers have orderIds arrays of lengths 0, 3, 4. Which match selects lengths greater than 3?",
+      "options": [
+        "{$match:{orderIds:{$size:{$gt:3}}}}",
+        "{$match:{$expr:{$gt:[{$size:'$orderIds'},3]}}}",
+        "{$match:{orderIds:{$gt:3}}}",
+        "{$match:{orderIds:{$size:3}}}"
+      ],
+      "correct": 1,
+      "hints": [
+        "Query-form $size only accepts an exact integer.",
+        "Use $expr to compare the computed array size."
+      ],
+      "why": "Only the length-4 customer survives. Ordinary $gt on an array field is not a length comparison.",
+      "code": ""
+    },
+    {
+      "id": "f6",
+      "topic": "filter",
+      "title": "Conditional computation",
+      "prompt": "Given stock=10, evaluate {$cond:{if:{$gt:['$stock',10]},then:'OK',else:'Low'}}.",
+      "options": [
+        "OK",
+        "Low",
+        "10",
+        "Both OK and Low"
+      ],
+      "correct": 1,
+      "hints": [
+        "The comparison is strictly greater than.",
+        "$cond returns one of two values."
+      ],
+      "why": "10 is not greater than 10. The false branch is Low. Use $gte if 10 should be included.",
+      "code": ""
+    },
+    {
+      "id": "f7",
+      "topic": "filter",
+      "title": "Write a computed projection",
+      "prompt": "For products with positive cost, write a pipeline that outputs name, markupPercent=(msrp-cost)/cost*100, and remainder of stock divided by 6. Omit _id.",
+      "options": [],
+      "correct": null,
+      "hints": [
+        "Filter cost > 0 before dividing.",
+        "Build the arithmetic inside-out: subtraction, division, multiplication."
+      ],
+      "why": "One valid pipeline is below. It guards division by zero and computes fields from the same input document; neither requires grouping.",
+      "code": "db.products.aggregate([\n {$match:{cost:{$gt:0}}},\n {$project:{_id:0,name:1,markupPercent:{$multiply:[{$divide:[{$subtract:['$msrp','$cost']},'$cost']},100]},remainder:{$mod:['$stock',6]}}}\n])"
+    },
+    {
+      "id": "f8",
+      "topic": "filter",
+      "title": "Fix a missing field",
+      "prompt": "Pipeline {$project:{_id:0,name:1}}, {$match:{stock:{$gte:10}}}. All original products have stock. Why might no documents survive?",
+      "options": [
+        "$match always executes before $project",
+        "stock was removed by projection; match cannot read it",
+        "_id is required for match",
+        "$gte is not valid"
+      ],
+      "correct": 1,
+      "hints": [
+        "Trace fields after the first stage.",
+        "Does stock still exist?"
+      ],
+      "why": "The second stage operates on projected documents. Move match earlier or keep stock in projection.",
+      "code": ""
+    },
+    {
+      "id": "l1",
+      "topic": "join",
+      "title": "Trace lookup cardinality",
+      "prompt": "Orders [{_id:1,customerId:7},{_id:2,customerId:8},{_id:3,customerId:7}]; customers [{_id:7,name:'Ada'}]. Lookup from customers by customerId to _id as customer. How many documents and array lengths after lookup?",
+      "options": [
+        "2 docs; 1,1",
+        "3 docs; 1,0,1",
+        "1 doc; 3",
+        "3 docs; 1,1,1"
+      ],
+      "correct": 1,
+      "hints": [
+        "Lookup adds an array to each original order.",
+        "Unmatched orders are not removed yet."
+      ],
+      "why": "There are three orders, including the unmatched order 2 with customer: []. Both orders 1 and 3 contain the matching customer object.",
+      "code": ""
+    },
+    {
+      "id": "l2",
+      "topic": "join",
+      "title": "Trace default unwind",
+      "prompt": "After the lookup in this dataset, order 1 has customer:[Ada], order 2 has customer:[], order 3 has customer:[Ada]. What survives {$unwind:'$customer'}?",
+      "options": [
+        "All 3 orders with arrays",
+        "Orders 1 and 3 with customer objects",
+        "Only Ada, with no order IDs",
+        "Order 2 only"
+      ],
+      "correct": 1,
+      "hints": [
+        "Unwind replaces an array with each element.",
+        "An empty array contributes zero rows by default."
+      ],
+      "why": "Two documents survive; order fields remain and customer is now an object, not an array. preserveNullAndEmptyArrays:true would change unmatched behavior.",
+      "code": ""
+    },
+    {
+      "id": "l3",
+      "topic": "join",
+      "title": "Parent matches versus child matches",
+      "prompt": "Customer 1 has payments [5,20], customer 2 has [8], customer 3 has []. Match {'payments.amount':{$gt:10}} where each payment is an object with amount. Then project $sum:'$payments.amount'. What total appears for customer 1?",
+      "options": [
+        "20",
+        "25",
+        "5",
+        "No customer survives"
+      ],
+      "correct": 1,
+      "hints": [
+        "The match checks if the parent has any qualifying child.",
+        "It does not delete nonqualifying children."
+      ],
+      "why": "Customer 1 survives with its original two payment objects; sum is 25. To sum only qualifying payments, unwind, match and group.",
+      "code": ""
+    },
+    {
+      "id": "l4",
+      "topic": "join",
+      "title": "Write parent-to-child lookup",
+      "prompt": "Customers store orderIds [11,12]. Orders have _id and orderDate. Write a lookup and projection returning customer name and dates, retaining customers with no orders.",
+      "options": [],
+      "correct": null,
+      "hints": [
+        "localField is the ID array; foreignField is the child _id.",
+        "Do not unwind, because the desired output is one customer with an array."
+      ],
+      "why": "Lookup matches any ID in orderIds against order _id and returns matching documents in an array; dotted projection retains nested order dates. No unwind means empty arrays remain.",
+      "code": "db.customers.aggregate([\n {$lookup:{from:'orders',localField:'orderIds',foreignField:'_id',as:'orders'}},\n {$project:{name:1,'orders.orderDate':1}}\n])"
+    },
+    {
+      "id": "g1",
+      "topic": "group",
+      "title": "When not to group",
+      "prompt": "Each customer embeds all payments. Need one total payment amount per customer, including customers with no payments. Which is simplest?",
+      "options": [
+        "$unwind then $group only",
+        "$project:{total:{$sum:'$payments.amount'}}",
+        "$group:{_id:'$country'}",
+        "$count:{} as a projection"
+      ],
+      "correct": 1,
+      "hints": [
+        "Desired output grain is already one customer.",
+        "Array sum works within the document."
+      ],
+      "why": "No cross-document grouping is needed. $sum in projection over a numeric array returns zero for an empty array. Default unwind would drop empty arrays.",
+      "code": ""
+    },
+    {
+      "id": "g2",
+      "topic": "group",
+      "title": "Group and aggregate by category",
+      "prompt": "Products: (A,10), (A,30), (B,20). Group by category with total:$sum price, n:$count {}, min:$min price, max:$max price. What is group A?",
+      "options": [
+        "{_id:'A',total:40,n:2,min:10,max:30}",
+        "{_id:'A',total:60,n:3,min:10,max:30}",
+        "{_id:'A',total:20,n:2,min:10,max:30}",
+        "Two documents for A"
+      ],
+      "correct": 0,
+      "hints": [
+        "Separate members by category.",
+        "Sum, count, minimum and maximum are computed within each group."
+      ],
+      "why": "A has two members with prices 10 and 30; B is independent. Each output document represents a category.",
+      "code": "{$group:{_id:'$category',total:{$sum:'$price'},n:{$count:{}},min:{$min:'$price'},max:{$max:'$price'}}}"
+    },
+    {
+      "id": "g3",
+      "topic": "group",
+      "title": "Recognize grouping by computed category",
+      "prompt": "Customers have countries USA, USA, CA, MX. Need counts of domestic (USA) and foreign (all others). What is the correct grain?",
+      "options": [
+        "One result per customer",
+        "One group per original country",
+        "Compute domestic/foreign with $cond then group by that label",
+        "Unwind country strings"
+      ],
+      "correct": 2,
+      "hints": [
+        "Two output categories, not four customers or three countries.",
+        "A computed key can be created before grouping."
+      ],
+      "why": "The output is domestic:2 and foreign:2. Project a label then group by it (or put the conditional in _id).",
+      "code": "[{$project:{kind:{$cond:[{$eq:['$country','USA']},'domestic','foreign']}}},{$group:{_id:'$kind',n:{$sum:1}}}]"
+    },
+    {
+      "id": "g4",
+      "topic": "group",
+      "title": "HAVING boundary",
+      "prompt": "Group totals are A:100, B:99, C:120. After {$match:{total:{$gte:100}}}, {$sort:{total:-1,_id:1}}, {$limit:1}, which remains?",
+      "options": [
+        "A",
+        "B",
+        "C",
+        "A and C"
+      ],
+      "correct": 2,
+      "hints": [
+        "At least includes 100.",
+        "Descending sort before limit selects highest."
+      ],
+      "why": "A and C survive match; C sorts before A and limit keeps C.",
+      "code": ""
+    },
+    {
+      "id": "g5",
+      "topic": "group",
+      "title": "Count children, not parents",
+      "prompt": "Customer A has 2 payments, B has 3, C has none. After default unwind payments and {$group:{_id:null,n:{$count:{}}}}, what is n?",
+      "options": [
+        "3",
+        "2",
+        "5",
+        "0"
+      ],
+      "correct": 2,
+      "hints": [
+        "Each array element becomes one document.",
+        "Count measures documents entering the group."
+      ],
+      "why": "There are five payment-grain documents, not three customer documents. C vanishes at default unwind.",
+      "code": ""
+    },
+    {
+      "id": "g6",
+      "topic": "group",
+      "title": "Write a subtotal pipeline",
+      "prompt": "Orders embed details [{qty,priceEach}]. Write a pipeline to output one subtotal per order using unwind, multiply, and group. Assume all orders have at least one detail.",
+      "options": [],
+      "correct": null,
+      "hints": [
+        "Unwind details to get line-item grain.",
+        "Group by original order _id and sum each qty × priceEach."
+      ],
+      "why": "Each detail contributes one extended price. Grouping back by order ID restores one document per order. Empty orders would need a deliberate zero-handling strategy.",
+      "code": "db.orders.aggregate([\n {$unwind:'$details'},\n {$group:{_id:'$_id',subtotal:{$sum:{$multiply:['$details.qty','$details.priceEach']}}}}\n])"
+    },
+    {
+      "id": "g7",
+      "topic": "group",
+      "title": "Trace a full exam pipeline",
+      "prompt": "Customers: A payments [5,20,30], B [10,40], C []. Payments are objects with amount. Pipeline: unwind payments → match amount > 10 → group by customer with sum and count → match total >= 40 → sort total descending → limit 1. Which output?",
+      "options": [
+        "A:50,n:2",
+        "B:50,n:2",
+        "A:55,n:3",
+        "B:40,n:1"
+      ],
+      "correct": 0,
+      "hints": [
+        "Unwind: five child docs, then drop amounts 5 and 10.",
+        "A retains 20,30; B retains 40. Compute group totals before top-N."
+      ],
+      "why": "After unwind: 5; after child match: 3; after group: A total50/count2, B total40/count1; both pass >=40; sort yields A first. C disappeared before grouping.",
+      "code": ""
+    },
+    {
+      "id": "g8",
+      "topic": "group",
+      "title": "Find maximum versus object",
+      "prompt": "Need the most expensive product price per productline, not its name. Which group is correct?",
+      "options": [
+        "{$group:{_id:'$_id',max:{$max:'$msrp'}}}",
+        "{$group:{_id:'$productline',max:{$max:'$msrp'}}}",
+        "{$sort:{msrp:1}},{$limit:1}",
+        "{$group:{_id:null,max:{$max:'$msrp'}}}"
+      ],
+      "correct": 1,
+      "hints": [
+        "One output per productline is the grain.",
+        "Maximum is a scalar accumulator."
+      ],
+      "why": "Group by productline and take max MSRP. To return the actual product, additional logic (e.g. sort and $first with tie-breaker) is needed.",
+      "code": ""
+    },
+    {
+      "id": "g9",
+      "topic": "group",
+      "title": "Write an end-to-end exam answer",
+      "prompt": "Orders contain customerId and status; customers contain _id and country. Orders embed details with qty and priceEach. Find the top two countries by total paid-order revenue, only countries with revenue at least 100. Write the full pipeline.",
+      "options": [],
+      "correct": null,
+      "hints": [
+        "Match paid orders before expanding details; lookup customers and unwind to remove unmatched orders.",
+        "Unwind details, group by customer.country, sum extended prices, match totals, sort then limit."
+      ],
+      "why": "One result per country. The first match acts on orders; the second on country groups. Lookup and unwind establish order/customer pairs; detail unwind yields line items. The sort tie-breaker is deterministic.",
+      "code": "db.orders.aggregate([\n {$match:{status:'paid'}},\n {$lookup:{from:'customers',localField:'customerId',foreignField:'_id',as:'customer'}},\n {$unwind:'$customer'}, {$unwind:'$details'},\n {$group:{_id:'$customer.country',revenue:{$sum:{$multiply:['$details.qty','$details.priceEach']}}}},\n {$match:{revenue:{$gte:100}}}, {$sort:{revenue:-1,_id:1}}, {$limit:2}\n])"
+    }
+  ]
+}
